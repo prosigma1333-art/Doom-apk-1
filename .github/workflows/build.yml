@@ -29,16 +29,19 @@ jobs:
         run: |
           find app/src/main/assets -maxdepth 1 -iname "*.wad" -print -delete || true
 
-      - name: Fetch WAD from private storage
-        # Don't commit the WAD to the repo itself (even private repos get
-        # cloned, forked, or leaked). Store it somewhere only you control —
-        # a private Google Drive/Dropbox direct-download link, or a
-        # self-hosted file — and put that URL in a repo secret called
-        # WAD_URL (Settings -> Secrets and variables -> Actions).
-        env:
-          WAD_URL: ${{ secrets.WAD_URL }}
+      - name: Unzip WAD from repo into assets
+        # doom_wad.zip lives at the repo root. This unzips it, makes sure
+        # the assets folder exists, and drops the .wad file in there
+        # under the name doom.wad.
         run: |
-          curl -L -o app/src/main/assets/doom.wad "$WAD_URL"
+          mkdir -p app/src/main/assets
+          unzip -o doom_wad.zip -d /tmp/wad_extract
+          WAD_FILE=$(find /tmp/wad_extract -iname "*.wad" | head -n 1)
+          if [ -z "$WAD_FILE" ]; then
+            echo "No .wad file found inside doom_wad.zip" >&2
+            exit 1
+          fi
+          cp "$WAD_FILE" app/src/main/assets/doom.wad
           ls -la app/src/main/assets
 
       - name: Build APK
