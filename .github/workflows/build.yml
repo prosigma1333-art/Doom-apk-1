@@ -9,48 +9,91 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repo
+      - name: Get your WAD zip
         uses: actions/checkout@v4
+
+      - name: Download the Android Doom app
+        uses: actions/checkout@v4
+        with:
+          repository: CanavarIT/CrispyDoom-Android-port
+          path: port
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      # ubuntu-latest runners already ship a working Android SDK at
-      # $ANDROID_HOME / $ANDROID_SDK_ROOT, so no separate setup step
-      # is needed (android-actions/setup-android is unmaintained and
-      # fails trying to install a package that no longer exists).
       - name: Accept SDK licenses
         run: yes | sdkmanager --licenses || true
 
-      - name: Clean old WAD files from assets
+      - name: Put your WAD into the app
         run: |
-          find app/src/main/assets -maxdepth 1 -iname "*.wad" -print -delete || true
-
-      - name: Unzip WAD from repo into assets
-        # doom_wad.zip lives at the repo root. This unzips it, makes sure
-        # the assets folder exists, and drops the .wad file in there
-        # under the name doom.wad.
-        run: |
-          mkdir -p app/src/main/assets
-          unzip -o doom_wad.zip -d /tmp/wad_extract
-          WAD_FILE=$(find /tmp/wad_extract -iname "*.wad" | head -n 1)
-          if [ -z "$WAD_FILE" ]; then
-            echo "No .wad file found inside doom_wad.zip" >&2
+          unzip -o doom_wad.zip -d /tmp/wad
+          WAD=$(find /tmp/wad -iname "doom.wad" | head -n 1)
+          if [ -z "$WAD" ]; then
+            echo "doom_wad.zip must contain DOOM.WAD" >&2
             exit 1
           fi
-          cp "$WAD_FILE" app/src/main/assets/doom.wad
-          ls -la app/src/main/assets
+          mkdir -p port/app/src/main/assets
+          # The app looks for this file name
+          cp "$WAD" port/app/src/main/assets/doom1.wad
+
+      - name: Add auto-fire button
+        working-directory: port/app/src/main
+        run: |
+          cat > java/com/crispy/doom/AutoFireActivity.java <<'JAVA'
+          package com.crispy.doom;
+
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import org.libsdl.app.SDLActivity;
+
+          public class AutoFireActivity extends MainActivity {
+              private boolean auto = false;
+              private Button button;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  button = new Button(this);
+                  button.setText("AUTO");
+                  button.setAlpha(0.5f);
+                  button.setFocusable(false);
+                  button.setOnClickListener(v -> setAuto(!auto));
+                  FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
+                          -2, -2, Gravity.TOP | Gravity.RIGHT);
+                  p.topMargin = getResources().getDisplayMetrics().heightPixels / 4;
+                  addContentView(button, p);
+              }
+
+              private void setAuto(boolean on) {
+                  auto = on;
+                  button.setText(on ? "AUTO ON" : "AUTO");
+                  if (on) SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_CTRL_RIGHT);
+                  else SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_CTRL_RIGHT);
+              }
+
+              @Override
+              protected void onPause() {
+                  if (auto) setAuto(false);
+                  super.onPause();
+              }
+          }
+          JAVA
+          sed -i -E 's/android:name="(com\.crispy\.doom)?\.?MainActivity"/android:name="com.crispy.doom.AutoFireActivity"/' AndroidManifest.xml
+          grep -q AutoFireActivity AndroidManifest.xml
 
       - name: Build APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew assembleRelease
+        working-directory: port
+        run: bash ./gradlew assembleDebug
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: doom-apk
-          path: app/build/outputs/apk/**/*.apk
+          path: port/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
